@@ -39,6 +39,96 @@ function fetchJSON(url) {
     });
 }
 
+function getWeatherConditionFromCode(code) {
+    const weatherCode = Number(code);
+
+    if (!Number.isFinite(weatherCode)) {
+        return { id: 0, main: 'Unknown', description: 'Unknown conditions', icon: '01d' };
+    }
+
+    if (weatherCode === 0) return { id: 800, main: 'Clear', description: 'Clear sky', icon: '01d' };
+    if ([1, 2, 3].includes(weatherCode)) return { id: 803, main: 'Clouds', description: 'Partly cloudy', icon: '03d' };
+    if ([45, 48].includes(weatherCode)) return { id: 741, main: 'Mist', description: 'Fog', icon: '50d' };
+    if ([51, 53, 55, 56, 57].includes(weatherCode)) return { id: 301, main: 'Drizzle', description: 'Drizzle', icon: '09d' };
+    if ([61, 63, 65, 66, 67, 80, 81, 82].includes(weatherCode)) return { id: 501, main: 'Rain', description: 'Rain', icon: '10d' };
+    if ([71, 73, 75, 77, 85, 86].includes(weatherCode)) return { id: 601, main: 'Snow', description: 'Snow', icon: '13d' };
+    if ([95, 96, 99].includes(weatherCode)) return { id: 201, main: 'Thunderstorm', description: 'Thunderstorm', icon: '11d' };
+
+    return { id: 0, main: 'Unknown', description: 'Unknown conditions', icon: '01d' };
+}
+
+function normalizeOpenWeatherResponse(data, fallbackName = 'Your Area') {
+    return {
+        coord: {
+            lat: Number(data?.coord?.lat),
+            lon: Number(data?.coord?.lon),
+        },
+        weather: Array.isArray(data?.weather) ? data.weather : [],
+        main: {
+            temp: Number(data?.main?.temp ?? 0),
+            feels_like: Number(data?.main?.feels_like ?? data?.main?.temp ?? 0),
+            humidity: Number(data?.main?.humidity ?? 0),
+        },
+        wind: {
+            speed: Number(data?.wind?.speed ?? 0),
+        },
+        rain: data?.rain || null,
+        clouds: {
+            all: Number(data?.clouds?.all ?? 0),
+        },
+        name: data?.name || fallbackName,
+        visibility: Number(data?.visibility ?? 0),
+        source: 'openweather',
+        fetched_at: new Date().toISOString(),
+    };
+}
+
+function normalizeOpenMeteoResponse(data, lat, lng) {
+    const current = data?.current || {};
+    const condition = getWeatherConditionFromCode(current.weather_code);
+    const rainAmount = Number(current.rain ?? current.precipitation ?? 0);
+    const humidity = Number(current.relative_humidity_2m ?? 0);
+    const cloudCover = Number(current.cloud_cover ?? 0);
+
+    return {
+        coord: {
+            lat: Number(lat),
+            lon: Number(lng),
+        },
+        weather: [condition],
+        main: {
+            temp: Number(current.temperature_2m ?? 0),
+            feels_like: Number(current.apparent_temperature ?? current.temperature_2m ?? 0),
+            humidity,
+        },
+        wind: {
+            speed: Number(current.wind_speed_10m ?? 0) / 3.6,
+        },
+        rain: rainAmount > 0 ? { '1h': rainAmount } : null,
+        clouds: {
+            all: cloudCover,
+        },
+        name: `Lat ${Number(lat).toFixed(2)}, Lng ${Number(lng).toFixed(2)}`,
+        visibility: 0,
+        source: 'open-meteo',
+        fetched_at: current.time || new Date().toISOString(),
+    };
+}
+
+async function fetchWeatherForLocation(lat, lng) {
+    const apiKey = process.env.OPENWEATHER_API_KEY;
+
+    if (apiKey) {
+        const url = `https://api.openweathermap.org/data/2.5/weather?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&appid=${encodeURIComponent(apiKey)}&units=metric`;
+        const data = await fetchJSON(url);
+        return normalizeOpenWeatherResponse(data);
+    }
+
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lng)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,cloud_cover,weather_code,wind_speed_10m&timezone=auto`;
+    const data = await fetchJSON(url);
+    return normalizeOpenMeteoResponse(data, lat, lng);
+}
+
 // ========================================================
 // AI THREAT LEVEL ASSESSMENT
 // Computes a composite risk score from multiple signals
@@ -157,15 +247,8 @@ router.get('/weather', auth, async (req, res) => {
             return res.status(400).json({ error: 'lat and lng are required' });
         }
 
-        const apiKey = process.env.OPENWEATHER_API_KEY;
-
-        if (apiKey) {
-            const url = `https://api.openweathermap.org/data/2.5/weather?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&appid=${encodeURIComponent(apiKey)}&units=metric`;
-            const data = await fetchJSON(url);
-            return res.json(data);
-        } else {
-            return res.status(400).json({ error: 'OPENWEATHER_API_KEY is not configured. Cannot fetch real-time weather.' });
-        }
+        const weather = await fetchWeatherForLocation(lat, lng);
+        return res.json(weather);
     } catch (error) {
         console.error('Weather fetch error:', error);
         res.status(500).json({ error: 'Failed to fetch weather data' });
@@ -198,17 +281,10 @@ router.get('/risk', auth, async (req, res) => {
 
         // Get weather data
         let weather = null;
-        const apiKey = process.env.OPENWEATHER_API_KEY;
-        if (apiKey) {
-            try {
-                const url = `https://api.openweathermap.org/data/2.5/weather?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&appid=${encodeURIComponent(apiKey)}&units=metric`;
-                weather = await fetchJSON(url);
-            } catch (e) {
-                console.error('Weather API error during risk assessment:', e.message);
-            }
-        } else {
-            // Weather API not configured
-            weather = null;
+        try {
+            weather = await fetchWeatherForLocation(lat, lng);
+        } catch (e) {
+            console.error('Weather API error during risk assessment:', e.message);
         }
 
         const threat = computeThreatLevel(nearby, weather);

@@ -144,16 +144,14 @@
   gap: 14px;
   font-size: 13px;
   opacity: 0.9;
+  flex-wrap: wrap;
 }
 
-.mock-badge {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  background: rgba(255,255,255,0.2);
-  padding: 2px 8px;
-  border-radius: 8px;
-  font-size: 10px;
+.weather-updated {
+  display: inline-block;
+  margin-top: 14px;
+  font-size: 11px;
+  opacity: 0.8;
 }
 
 .proximity-card {
@@ -219,6 +217,21 @@
 .proximity-severity.high { background: #e67e22; }
 .proximity-severity.medium { background: #f1c40f; color: #333; }
 .proximity-severity.low { background: #27ae60; }
+
+@media (max-width: 768px) {
+  .risk-banner {
+    flex-direction: column;
+  }
+
+  .risk-details {
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .intel-row {
+    grid-template-columns: 1fr;
+  }
+}
 
 /* Stats Grid */
 .stats-grid {

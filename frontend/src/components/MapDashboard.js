@@ -10,6 +10,9 @@ import CategoryFilter from './CategoryFilter';
 import MapLegend from './MapLegend';
 import '../styles/MapDashboard.css';
 
+const DEFAULT_USER_LOCATION = [20.5937, 78.9629];
+const WEATHER_REFRESH_MS = 5 * 60 * 1000;
+
 /**
  * RoutingDisplay - Sub-component for drawing navigation routes
  * Fetches route from OSRM and displays polyline on map
@@ -87,6 +90,8 @@ function MapDashboard() {
     const [showProximityRadius, setShowProximityRadius] = useState(true);
     const [briefData, setBriefData] = useState(null);
     const autoRefreshRef = useRef(null);
+    const weatherRefreshRef = useRef(null);
+    const locationRef = useRef(DEFAULT_USER_LOCATION);
 
     // ===== DATA FETCHING =====
 
@@ -106,6 +111,15 @@ function MapDashboard() {
         }
     };
 
+    const fetchWeather = async (lat, lng) => {
+        try {
+            const res = await intelligenceAPI.getWeather(lat, lng);
+            setWeatherData(res.data);
+        } catch (error) {
+            console.error('Error fetching weather:', error);
+        }
+    };
+
     // ===== INITIALIZATION & CLEANUP =====
 
     useEffect(() => {
@@ -120,21 +134,31 @@ function MapDashboard() {
             navigator.geolocation.getCurrentPosition(
                 (pos) => {
                     const loc = [pos.coords.latitude, pos.coords.longitude];
+                    locationRef.current = loc;
                     setUserLocation(loc);
-                    // Fetch weather for this location
-                    intelligenceAPI.getWeather(loc[0], loc[1])
-                        .then(res => setWeatherData(res.data))
-                        .catch(() => {});
+                    fetchWeather(loc[0], loc[1]);
                 },
                 () => {
                     // Fallback to India center if location unavailable
-                    setUserLocation([20.5937, 78.9629]);
+                    locationRef.current = DEFAULT_USER_LOCATION;
+                    setUserLocation(DEFAULT_USER_LOCATION);
+                    fetchWeather(DEFAULT_USER_LOCATION[0], DEFAULT_USER_LOCATION[1]);
                 }
             );
+        } else {
+            locationRef.current = DEFAULT_USER_LOCATION;
+            setUserLocation(DEFAULT_USER_LOCATION);
+            fetchWeather(DEFAULT_USER_LOCATION[0], DEFAULT_USER_LOCATION[1]);
         }
+
+        weatherRefreshRef.current = setInterval(() => {
+            const [lat, lng] = locationRef.current || DEFAULT_USER_LOCATION;
+            fetchWeather(lat, lng);
+        }, WEATHER_REFRESH_MS);
 
         return () => {
             if (autoRefreshRef.current) clearInterval(autoRefreshRef.current);
+            if (weatherRefreshRef.current) clearInterval(weatherRefreshRef.current);
         };
     }, [presentationMode]);
 
@@ -243,6 +267,17 @@ function MapDashboard() {
         responding: combined.filter(d => d.status === 'active' || d.status === 'responding').length
     };
 
+    const formatWeatherUpdatedAt = (timestamp) => {
+        if (!timestamp) return 'Updated just now';
+
+        const diffMs = Date.now() - new Date(timestamp).getTime();
+        const diffMinutes = Math.max(0, Math.floor(diffMs / 60000));
+
+        if (diffMinutes < 1) return 'Updated just now';
+        if (diffMinutes < 60) return `Updated ${diffMinutes}m ago`;
+        return `Updated ${Math.floor(diffMinutes / 60)}h ago`;
+    };
+
     if (loading) return <div className="loading">📍 Loading map...</div>;
 
     const center = userLocation || [20, 0]; // Keep global view
@@ -275,9 +310,12 @@ function MapDashboard() {
             {weatherData && !presentationMode && (
                 <div className="map-weather-bar">
                     <span>🌡️ {Math.round(weatherData.main?.temp || 0)}°C</span>
+                    <span>🥵 Feels like {Math.round(weatherData.main?.feels_like || weatherData.main?.temp || 0)}°C</span>
                     <span>💧 {weatherData.main?.humidity || 0}%</span>
                     <span>💨 {(weatherData.wind?.speed || 0).toFixed(1)} m/s</span>
                     <span>☁️ {weatherData.weather?.[0]?.description || 'N/A'}</span>
+                    <span>📍 {weatherData.name || 'Your Area'}</span>
+                    <span className="weather-source-tag">{formatWeatherUpdatedAt(weatherData.fetched_at)}</span>
                     <label className="proximity-toggle">
                         <input
                             type="checkbox"

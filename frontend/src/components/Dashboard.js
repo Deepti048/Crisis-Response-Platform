@@ -3,6 +3,9 @@ import { alertsAPI, disastersAPI, volunteersAPI, donationsAPI, intelligenceAPI }
 import socketService from '../services/socket';
 import '../styles/Dashboard.css';
 
+const DEFAULT_LOCATION = { lat: 28.6139, lng: 77.2090 };
+const WEATHER_REFRESH_MS = 5 * 60 * 1000;
+
 function Dashboard() {
     const [stats, setStats] = useState({
         critical: 0,
@@ -48,10 +51,27 @@ function Dashboard() {
                     fetchIntelligence(loc.lat, loc.lng);
                 },
                 () => {
-                    fetchIntelligence(28.6139, 77.2090);
+                    fetchIntelligence(DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lng);
                 }
             );
+        } else {
+            fetchIntelligence(DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lng);
         }
+
+        const weatherRefresh = setInterval(() => {
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        fetchIntelligence(pos.coords.latitude, pos.coords.longitude);
+                    },
+                    () => {
+                        fetchIntelligence(DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lng);
+                    }
+                );
+            } else {
+                fetchIntelligence(DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lng);
+            }
+        }, WEATHER_REFRESH_MS);
 
         socketService.onAlertCreated((newAlert) => {
             setRecentAlerts((prev) => [newAlert, ...prev].slice(0, 5));
@@ -71,6 +91,7 @@ function Dashboard() {
         });
 
         return () => {
+            clearInterval(weatherRefresh);
             socketService.offAlertEvents();
         };
     }, [fetchIntelligence]);
@@ -97,6 +118,7 @@ function Dashboard() {
     };
 
     const formatTime = (timestamp) => {
+        if (!timestamp) return 'N/A';
         const date = new Date(timestamp);
         const now = new Date();
         const diff = now - date;
@@ -154,16 +176,19 @@ function Dashboard() {
             <div className="intel-row">
                 {weatherData && (
                     <div className="weather-card">
-                        <div className="weather-main">
+                    <div className="weather-main">
                             <span className="weather-temp">{Math.round(weatherData.main?.temp || 0)}°C</span>
                             <span className="weather-desc">{weatherData.weather?.[0]?.main || 'N/A'}</span>
                         </div>
                         <div className="weather-details">
                             <span>💧 {weatherData.main?.humidity || 0}%</span>
                             <span>💨 {(weatherData.wind?.speed || 0).toFixed(1)} m/s</span>
+                            <span>🌡️ Feels like {Math.round(weatherData.main?.feels_like || weatherData.main?.temp || 0)}°C</span>
                             <span>📍 {weatherData.name || 'Your Area'}</span>
                         </div>
-                        {weatherData._mock && <small className="mock-badge">Demo Data</small>}
+                        <small className="weather-updated">
+                            Updated {formatTime(weatherData.fetched_at)}
+                        </small>
                     </div>
                 )}
 
